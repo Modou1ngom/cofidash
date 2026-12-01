@@ -1,5 +1,5 @@
 -- Collecte d'épargne à vue — Flexcube CFSFCUBS145.
--- Périmètre : prêts débloqués (DSBR / TRN 040 / compte 251%) avant le 1er du mois.
+-- Périmètre : prêts débloqués (DSBR / TRN 040 / compte 20%) avant le 1er du mois.
 -- Objectif : 10 % si montant financé <= 10 000 000, sinon 5 %.
 -- Binds :date_debut / :date_fin (YYYY-MM-DD, bornes inclusives).
 WITH ENCOURS  AS (
@@ -85,7 +85,7 @@ WHERE
     e.TRN_CODE = '040'
     and e.MODULE = 'CL'
     and e.EVENT = 'DSBR'
-    AND e.ac_no LIKE '251%'
+    AND e.ac_no LIKE '20%'
 ),
 
 ENCOURS_CLIENT as (

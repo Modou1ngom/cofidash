@@ -63,7 +63,7 @@ DEBLOCAGE AS (
     WHERE E.TRN_CODE = '040'
       AND E.MODULE = 'CL'
       AND E.EVENT = 'DSBR'
-      AND E.AC_NO LIKE '251%'
+      AND E.AC_NO LIKE '20%'
 ),
 ENCOURS_CLIENT AS (
     SELECT
