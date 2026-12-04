@@ -295,7 +295,7 @@
         <div class="chart-actions">
           <button type="button" class="export-btn" @click="exportChart('png')">PNG</button>
           <button type="button" class="export-btn" @click="exportChart('pdf')">PDF</button>
-          <button type="button" class="export-btn" @click="exportCsv">CSV</button>
+          <button type="button" class="export-btn" @click="exportExcel">Excel</button>
         </div>
       </div>
 
@@ -728,6 +728,7 @@
 
 <script>
 import { markRaw } from 'vue';
+import * as XLSX from 'xlsx';
 import PythonChart from './charts/PythonChart.vue';
 
 export default {
@@ -1502,8 +1503,119 @@ export default {
         chart.exportChart(format);
       }
     },
-    exportCsv() {
-      const rows = [[
+    exportExcel() {
+      const num = (value) => {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : 0;
+      };
+      const taux = (realisation, objectif, fallback) => {
+        const known = Number(fallback);
+        if (Number.isFinite(known) && known !== 0) return Math.round(known * 10) / 10;
+        const target = num(objectif);
+        return target > 0 ? Math.round((num(realisation) / target) * 1000) / 10 : 0;
+      };
+
+      const territoires = [];
+      const agences = [];
+      const charges = [];
+      const clients = [];
+
+      for (const [, territory] of this.territoireEntries) {
+        const territoire = territory.name || '';
+        const totals = territory.totals || {};
+        const objectifTerritoire = num(totals.objectif);
+        const realisationTerritoire = num(totals.collecteM);
+        territoires.push({
+          Territoire: territoire,
+          'Nb agences': (territory.agencies || []).length,
+          Objectif: objectifTerritoire,
+          Réalisation: realisationTerritoire,
+          Écart: realisationTerritoire - objectifTerritoire,
+          'Taux (%)': taux(realisationTerritoire, objectifTerritoire, totals.tro),
+        });
+
+        for (const agency of territory.agencies || []) {
+          const agence = this.agencyDisplayName(agency);
+          const objectifAgence = num(agency.objectif);
+          const realisationAgence = num(agency.collecteM);
+          agences.push({
+            Territoire: territoire,
+            Agence: agence,
+            Code: agency.BRANCH_CODE || agency.branch_code || '',
+            Objectif: objectifAgence,
+            Réalisation: realisationAgence,
+            Écart: realisationAgence - objectifAgence,
+            'Taux (%)': taux(realisationAgence, objectifAgence, agency.tro),
+          });
+
+          for (const charge of agency.chargeAffaireDetails || []) {
+            const objectifCharge = num(charge.objectif);
+            const realisationCharge = num(charge.collecteM);
+            charges.push({
+              Territoire: territoire,
+              Agence: agence,
+              "Chargé d'affaires": charge.chargeAffaire || '',
+              Code: charge.codeGestion || '',
+              Objectif: objectifCharge,
+              Réalisation: realisationCharge,
+              Écart: realisationCharge - objectifCharge,
+              'Taux (%)': taux(realisationCharge, objectifCharge, charge.tro),
+            });
+
+            for (const client of charge.clients || []) {
+              clients.push({
+                CODE_AGENCE: client.CODE_AGENCE || agency.BRANCH_CODE || '',
+                BRANCH_NAME: client.BRANCH_NAME || agency.name || '',
+                CODE_CAF: client.CODE_CAF || '',
+                CHARGE_AFFAIRE: client.CHARGE_AFFAIRE || '',
+                MATRICULE_CLIENT: client.MATRICULE_CLIENT || '',
+                NUMERO_COMPTE: client.NUMERO_COMPTE || '',
+                NOM_CLIENT: client.NOM_CLIENT || '',
+                CUM_MONTANT_FINANCE: num(client.CUM_MONTANT_FINANCE),
+                CUM_ENCOURS_CREDIT: num(client.CUM_ENCOURS_CREDIT),
+                OBJ_COL_EPV_VUE: num(client.OBJ_COL_EPV_VUE),
+                MONTANT_ECHEANCE: num(client.MONTANT_ECHEANCE),
+                TOTAL_DEPOT: num(client.TOTAL_DEPOT),
+                COL_EP_VUE: num(client.COL_EP_VUE),
+              });
+            }
+          }
+        }
+      }
+
+      const byTaux = (a, b) => b['Taux (%)'] - a['Taux (%)'];
+      territoires.sort(byTaux);
+      agences.sort(byTaux);
+      charges.sort(byTaux);
+
+      const metrics = this.activeMetrics || this.grandTotal;
+      const objectif = num(metrics.objectif);
+      const realisation = num(metrics.collecteM);
+      const synthese = [
+        ['Période', `${this.months[this.selectedMonth - 1]} ${this.selectedYear}`],
+        ['Périmètre', this.chartTitle],
+        ['Objectif', objectif],
+        ['Réalisation', realisation],
+        ['Écart', realisation - objectif],
+        ['Taux de réalisation (%)', taux(realisation, objectif, metrics.tro)],
+      ];
+
+      const workbook = XLSX.utils.book_new();
+      const append = (name, rows, headers) => {
+        const sheet = rows.length
+          ? XLSX.utils.json_to_sheet(rows, { header: headers })
+          : XLSX.utils.aoa_to_sheet([headers]);
+        sheet['!cols'] = headers.map((header) => ({ wch: Math.min(36, Math.max(14, String(header).length + 4)) }));
+        XLSX.utils.book_append_sheet(workbook, sheet, name);
+      };
+
+      const syntheseSheet = XLSX.utils.aoa_to_sheet([['Indicateur', 'Valeur'], ...synthese]);
+      syntheseSheet['!cols'] = [{ wch: 28 }, { wch: 28 }];
+      XLSX.utils.book_append_sheet(workbook, syntheseSheet, 'Synthèse');
+      append('Territoires', territoires, ['Territoire', 'Nb agences', 'Objectif', 'Réalisation', 'Écart', 'Taux (%)']);
+      append('Agences', agences, ['Territoire', 'Agence', 'Code', 'Objectif', 'Réalisation', 'Écart', 'Taux (%)']);
+      append("Chargés d'affaires", charges, ['Territoire', 'Agence', "Chargé d'affaires", 'Code', 'Objectif', 'Réalisation', 'Écart', 'Taux (%)']);
+      append('Détail clients', clients, [
         'CODE_AGENCE',
         'BRANCH_NAME',
         'CODE_CAF',
@@ -1517,38 +1629,10 @@ export default {
         'MONTANT_ECHEANCE',
         'TOTAL_DEPOT',
         'COL_EP_VUE',
-      ]];
-      for (const [, territory] of this.territoireEntries) {
-        for (const agency of territory.agencies || []) {
-          for (const charge of agency.chargeAffaireDetails || []) {
-            for (const client of charge.clients || []) {
-              rows.push([
-                client.CODE_AGENCE || agency.BRANCH_CODE,
-                client.BRANCH_NAME || agency.name,
-                client.CODE_CAF,
-                client.CHARGE_AFFAIRE,
-                client.MATRICULE_CLIENT,
-                client.NUMERO_COMPTE,
-                client.NOM_CLIENT,
-                client.CUM_MONTANT_FINANCE,
-                client.CUM_ENCOURS_CREDIT,
-                client.OBJ_COL_EPV_VUE,
-                client.MONTANT_ECHEANCE,
-                client.TOTAL_DEPOT,
-                client.COL_EP_VUE,
-              ]);
-            }
-          }
-        }
-      }
-      const csv = rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `collecte-epargne-a-vue-${this.selectedMonth}-${this.selectedYear}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      ]);
+
+      const month = String(this.selectedMonth).padStart(2, '0');
+      XLSX.writeFile(workbook, `collecte-epargne-a-vue-${month}-${this.selectedYear}.xlsx`);
     },
   },
 };
